@@ -93,6 +93,9 @@ function ptMidnight() {
   const offset = asUtc - Math.floor(now.getTime() / 1000) * 1000;
   return new Date(Date.UTC(+p.year, p.month - 1, +p.day) - offset);
 }
+const ptDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+const hm = (d) => pad(d.getHours()) + ':' + pad(d.getMinutes());
+const resetAt = () => hm(new Date(ptMidnight().getTime() + 86400000));
 const resetText = () => { const r = new Date(ptMidnight().getTime() + 86400000); return 'setzt sich um ' + pad(r.getHours()) + ':' + pad(r.getMinutes()) + ' Uhr zurück'; };
 
 // Im Gratis-Tarif (Spark) liefert Google Lese-/Schreibzahlen nur in der Konsole, die Monitoring-API verlangt ein Rechnungskonto.
@@ -232,7 +235,10 @@ function render() {
   }).sort((a, b) => ((b.c && b.c.opens) || 0) - ((a.c && a.c.opens) || 0) || (a.id === 'derxvsc.github.io') - (b.id === 'derxvsc.github.io'));
 
   let opensT = 0, usersT = 0, aiT = 0;
-  Object.values(counters).forEach((a) => { const d = a.days[today]; if (d) { opensT += d.opens; usersT += d.users; aiT += d.ai; } });
+  const kiDay = ptDay(); // KI zählt nach Googles Tag (Mitternacht Kalifornien)
+  Object.values(counters).forEach((a) => { const d = a.days[today]; if (d) { opensT += d.opens; usersT += d.users; } const k = a.days[kiDay]; if (k) aiT += k.ai; });
+  const aiLeft = Math.max(0, cfg.aiLimit - aiT);
+  const aiSub = (db ? '<b style="color:var(--ink)">Noch ' + fmt(aiLeft) + ' übrig heute.</b> ' : '') + 'Setzt sich täglich um ' + resetAt() + ' Uhr zurück. ';
 
   // Ampel
   const checks = [];
@@ -253,23 +259,23 @@ function render() {
   let h = '<div class="hero"><div class="ic" style="background:' + hero[0] + ';color:' + (hero[0] === 'var(--s3)' ? 'var(--ink)' : '#000') + '">' + hero[1] + '</div><div><b>' + esc(hero[2]) + '</b><span>' + esc(hero[3]) + '</span></div></div>';
   h += '<div class="kpis"><div class="kpi"><div class="v">' + (db ? fmt(opensT) : '–') + '</div><div class="l">App-Öffnungen heute</div></div>' +
     '<div class="kpi"><div class="v">' + (db ? fmt(usersT) : '–') + '</div><div class="l">Nutzer heute</div></div>' +
-    '<div class="kpi"><div class="v">' + (db ? fmt(aiT) : '–') + '</div><div class="l">KI-Aufrufe heute</div></div></div>';
+    '<div class="kpi"><div class="v">' + (db ? fmt(aiLeft) : '–') + '</div><div class="l">KI-Aufrufe übrig</div></div></div>';
 
   // Limits
   h += '<h2>Gratis-Limits</h2><p class="h2s">Firebase & KI ' + resetText() + ' (Mitternacht in Kalifornien).</p><div class="card">';
   if (!hasTok()) {
     h += '<p style="margin:4px 0 12px">Für den echten Verbrauch bei Firebase und Google brauche ich deine Google-Anmeldung (nur Lesen).</p>' +
       '<button class="btn" id="glogin">' + (cfg.clientId ? 'Mit Google verbinden' : 'Google einrichten') + '</button>' + (S.fbErr ? '<p class="err">' + esc(S.fbErr) + '</p>' : '');
-    h += bar('KI-Aufrufe heute (Zähler der Apps)', db ? aiT : null, cfg.aiLimit, 'Dein Tageslimit stellst du in den Einstellungen ein.');
+    h += bar('KI-Aufrufe heute', db ? aiT : null, cfg.aiLimit, aiSub + 'Tageslimit stellst du beim Zahnrad ein.');
   } else {
     const f = fb || {};
-    h += bar('Datenbank: Speicher (geschätzt)', f.storage, L.storage, 'Hochgerechnet aus Anzahl × Größe einiger Einträge, Fotos zählen mit.', bytes);
-    h += bar('KI-Aufrufe heute (Zähler der Apps)', db ? aiT : null, cfg.aiLimit, 'Echtes Limit je Modell siehst du in AI Studio (Link unten). Wert in den Einstellungen anpassen.');
-    h += '<div class="bar"><div class="t"><span>Lese-, Schreib- und Löschvorgänge heute</span></div><div class="s">Gratis: 50.000 Lesen, 20.000 Schreiben, 20.000 Löschen pro Tag. Diese Zahlen gibt Google im Gratis-Tarif nur in der Firebase-Konsole heraus.</div>' +
+    h += bar('Datenbank: Speicher (geschätzt)', f.storage, L.storage, 'Hochgerechnet aus Anzahl × Größe einiger Einträge, Fotos zählen mit. Setzt sich nicht zurück, wächst mit den Daten. Neu berechnet bei jedem Aktualisieren.', bytes);
+    h += bar('KI-Aufrufe heute', db ? aiT : null, cfg.aiLimit, aiSub + 'Echtes Limit je Modell steht in AI Studio (Link unten), beim Zahnrad anpassen.');
+    h += '<div class="bar"><div class="t"><span>Lese-, Schreib- und Löschvorgänge heute</span></div><div class="s">Gratis: 50.000 Lesen, 20.000 Schreiben, 20.000 Löschen pro Tag. Setzen sich täglich um ' + resetAt() + ' Uhr zurück. Diese Zahlen gibt Google im Gratis-Tarif nur in der Firebase-Konsole heraus.</div>' +
       '<a class="btn sec" style="margin-top:10px" href="https://console.firebase.google.com/project/' + PROJECT + '/firestore/databases/-default-/usage" target="_blank" rel="noopener">In Firebase ansehen ↗</a></div>';
     if (f.err && f.err.length) h += '<p class="err">' + esc(f.err.join(' · ')) + '</p>';
   }
-  h += bar('Größte App-Seite (GitHub Pages)', gr.repos.length ? maxRepo : null, L.pagesSize, 'Pages erlaubt 1 GB je Seite und ca. 100 GB Datenverkehr im Monat.', bytes);
+  h += bar('Größte App-Seite (GitHub Pages)', gr.repos.length ? maxRepo : null, L.pagesSize, 'Pages erlaubt 1 GB je Seite (setzt sich nicht zurück) und ca. 100 GB Datenverkehr pro Monat (Neustart am Monatsersten).', bytes);
   h += '</div>';
 
   // Apps
@@ -283,7 +289,7 @@ function render() {
       h += '<div class="grid">' +
         cell(c.days[today] ? c.days[today].opens : 0, 'Öffnungen heute') + cell(sumDays(c, 'opens', 7), 'Öffnungen 7 Tage') + cell(c.opens, 'Öffnungen gesamt') +
         cell(c.days[today] ? c.days[today].users : 0, 'Nutzer heute') + cell(sumDays(c, 'users', 7), 'Nutzer-Tage 7 T.') + cell(c.devices, 'Geräte gesamt') +
-        cell(c.days[today] ? c.days[today].ai : 0, 'KI heute') + cell(c.ai, 'KI gesamt') + cell(r && r.hasApk ? r.apk : null, 'APK-Downloads') + '</div>' + spark(c);
+        cell(c.days[kiDay] ? c.days[kiDay].ai : 0, 'KI heute') + cell(c.ai, 'KI gesamt') + cell(r && r.hasApk ? r.apk : null, 'APK-Downloads') + '</div>' + spark(c);
     } else {
       h += '<div class="grid">' + cell(r && r.hasApk ? r.apk : null, 'APK-Downloads') + cell(r ? r.runsMonth : null, 'Builds im Monat') + cell(r ? bytes(r.size) : null, 'Größe', true) + '</div>' +
         '<p class="note">' + (hasTok() ? 'Noch keine Öffnungen gezählt. Der Zähler kommt mit der nächsten App-Version.' : 'Öffnungen und Nutzer siehst du nach „Mit Google verbinden“.') + '</p>';
@@ -302,11 +308,11 @@ function render() {
   const runs = gr.repos.reduce((a, r) => a + (r.runsMonth || 0), 0);
   const anyPriv = gr.repos.some((r) => r.priv);
   h += '<h2>GitHub</h2><p class="h2s">Hochladen, Mergen und neue Versionen haben kein festes Limit.</p><div class="card">' +
-    '<div class="li"><span>Builds diesen Monat</span><b>' + (gr.repos.length ? fmt(runs) : '–') + '</b></div>' +
+    '<div class="li"><span>Builds diesen Monat<br><small class="muted">Neustart am Monatsersten</small></span><b>' + (gr.repos.length ? fmt(runs) : '–') + '</b></div>' +
     '<div class="li"><span>Build-Minuten öffentlicher Repos</span><b>unbegrenzt gratis</b></div>' +
     (anyPriv || gr.actionsMin != null ? '<div class="li"><span>Build-Minuten diesen Monat' + (anyPriv ? ' (privat: 2.000 gratis)' : '') + '</span><b>' + (gr.actionsMin != null ? fmt(gr.actionsMin) : '–') + '</b></div>' : '') +
     (gr.actionsCost != null ? '<div class="li"><span>Kosten diesen Monat</span><b>' + gr.actionsCost.toFixed(2).replace('.', ',') + ' $</b></div>' : '') +
-    '<div class="li"><span>GitHub-Abfragen übrig' + (cfg.ghToken ? '' : ' (ohne Schlüssel)') + '</span><b>' + (ghRate ? fmt(ghRate.left) + ' / ' + fmt(ghRate.lim) : '–') + '</b></div>' +
+    '<div class="li"><span>GitHub-Abfragen übrig' + (cfg.ghToken ? '' : ' (ohne Schlüssel)') + (ghRate && ghRate.reset ? '<br><small class="muted">wieder voll um ' + hm(new Date(ghRate.reset)) + ' Uhr</small>' : '') + '</span><b>' + (ghRate ? fmt(ghRate.left) + ' / ' + fmt(ghRate.lim) : '–') + '</b></div>' +
     '<div class="li"><span>Repos</span><b>' + fmt(gr.repos.length) + '</b></div></div>';
   if (gr.err && gr.err.length) h += '<p class="err">' + esc(gr.err.join(' · ')) + '</p>';
 

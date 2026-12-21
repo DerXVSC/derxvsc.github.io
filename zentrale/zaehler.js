@@ -20,6 +20,8 @@
   function save(s) { try { localStorage.setItem(LSK, JSON.stringify(s)); } catch (e) {} }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function today() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  // KI-Kontingente zählt Google nach Mitternacht Kalifornien, darum KI-Aufrufe nach diesem Tag ablegen
+  function ptDay() { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date()); } catch (e) { return today(); } }
   function add(s, where, field, n) {
     s.p = s.p || {};
     var w = s.p[where] = s.p[where] || {};
@@ -71,7 +73,7 @@
 
   window.Zentrale = {
     app: app,
-    ki: function () { if (off) return; var s = load(); add(s, today(), 'ai'); add(s, 'total', 'ai'); save(s); flush(); },
+    ki: function () { if (off) return; var s = load(); add(s, ptDay(), 'ai'); add(s, 'total', 'ai'); save(s); flush(); },
     flush: flush
   };
   if (off) return;

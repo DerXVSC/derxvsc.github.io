@@ -1,0 +1,49 @@
+{
+  "packageId": "io.github.derxvsc.zentrale",
+  "host": "derxvsc.github.io",
+  "name": "Zentrale – Nutzung & Limits",
+  "launcherName": "Zentrale",
+  "display": "standalone",
+  "themeColor": "#16181D",
+  "themeColorDark": "#16181D",
+  "navigationColor": "#16181D",
+  "navigationColorDark": "#16181D",
+  "navigationDividerColor": "#16181D",
+  "navigationDividerColorDark": "#16181D",
+  "backgroundColor": "#16181D",
+  "enableNotifications": true,
+  "startUrl": "/zentrale/",
+  "iconUrl": "https://derxvsc.github.io/zentrale/icon-512.png",
+  "maskableIconUrl": "https://derxvsc.github.io/zentrale/icon-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./teilo.keystore",
+    "alias": "teilo"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://derxvsc.github.io/zentrale/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://derxvsc.github.io/zentrale/",
+  "minSdkVersion": 24,
+  "orientation": "portrait",
+  "fingerprints": [
+    {
+      "name": "teilo",
+      "value": "22:64:FE:0B:6A:D7:B5:AA:ED:6F:80:47:85:6B:4E:A5:A2:5E:9F:00:AF:D0:AF:3D:07:4B:EE:0C:DA:56:E9:4D"
+    }
+  ],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "displayOverride": [],
+  "appVersion": "1.0.0"
+}
