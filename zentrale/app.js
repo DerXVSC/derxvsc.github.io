@@ -37,7 +37,8 @@ function ago(iso) {
 
 // ---------- Einstellungen (nur auf diesem Gerät) ----------
 const CFG_KEY = 'zentrale:cfg';
-const cfg = Object.assign({ ghToken: '', clientId: '', aiLimit: 500, theme: 'dark' }, JSON.parse(localStorage.getItem(CFG_KEY) || '{}'));
+const DEFAULT_CLIENT = '534184294126-dc25b6p2421vfo7vod17pkbklo54o8d3.apps.googleusercontent.com'; // öffentlich, kein Geheimnis
+const cfg = Object.assign({ ghToken: '', clientId: DEFAULT_CLIENT, aiLimit: 500, theme: 'dark' }, JSON.parse(localStorage.getItem(CFG_KEY) || '{}'));
 const saveCfg = () => localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
 const applyTheme = () => { document.documentElement.classList.toggle('lt', cfg.theme === 'light'); document.querySelector('meta[name=theme-color]').content = cfg.theme === 'light' ? '#ffffff' : '#16181d'; };
 applyTheme();
@@ -406,7 +407,7 @@ function openSheet() {
   };
   $('#save').onclick = () => {
     const gt = $('#ghT').value.trim(), changed = gt !== cfg.ghToken;
-    cfg.ghToken = gt; cfg.clientId = $('#cid').value.trim(); cfg.aiLimit = Math.max(1, +$('#ail').value || 500); saveCfg(); closeSheet();
+    cfg.ghToken = gt; cfg.clientId = $('#cid').value.trim() || DEFAULT_CLIENT; cfg.aiLimit = Math.max(1, +$('#ail').value || 500); saveCfg(); closeSheet();
     refresh(changed);
   };
 }
