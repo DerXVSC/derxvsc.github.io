@@ -3,8 +3,7 @@
 const OWNER = 'DerXVSC';
 const PROJECT = 'freshpentry';
 const FS = 'https://firestore.googleapis.com/v1/projects/' + PROJECT + '/databases/(default)/';
-const MON = 'https://monitoring.googleapis.com/v3/projects/' + PROJECT + '/';
-const SCOPES = 'https://www.googleapis.com/auth/monitoring.read https://www.googleapis.com/auth/datastore';
+const SCOPES = 'https://www.googleapis.com/auth/datastore';
 const PAGES = 'https://derxvsc.github.io/';
 // Gratis-Limits (Stand Dez. 2026). Firebase Spark: https://firebase.google.com/pricing
 const L = { reads: 50000, writes: 20000, deletes: 20000, storage: 1024 ** 3, appcheck: 10000, pagesSize: 1024 ** 3, actionsPrivate: 2000 };
@@ -95,63 +94,38 @@ function ptMidnight() {
   return new Date(Date.UTC(+p.year, p.month - 1, +p.day) - offset);
 }
 const resetText = () => { const r = new Date(ptMidnight().getTime() + 86400000); return 'setzt sich um ' + pad(r.getHours()) + ':' + pad(r.getMinutes()) + ' Uhr zurück'; };
-const pointVal = (pt) => Number(pt.value.int64Value != null ? pt.value.int64Value : pt.value.doubleValue || 0);
 
-async function monSum(filter, start, groupBy, aligner) {
-  const end = new Date();
-  const secs = Math.max(60, Math.ceil((end - start) / 1000));
-  const q = new URLSearchParams({
-    filter, 'interval.startTime': start.toISOString(), 'interval.endTime': end.toISOString(),
-    'aggregation.alignmentPeriod': secs + 's', 'aggregation.perSeriesAligner': aligner || 'ALIGN_SUM', 'aggregation.crossSeriesReducer': 'REDUCE_SUM'
-  });
-  if (groupBy) q.append('aggregation.groupByFields', groupBy);
-  const j = await gapi(MON + 'timeSeries?' + q);
-  return (j.timeSeries || []).map((s) => ({ labels: Object.assign({}, s.metric && s.metric.labels, s.resource && s.resource.labels), value: (s.points || []).reduce((a, p) => a + pointVal(p), 0) }));
+// Im Gratis-Tarif (Spark) liefert Google Lese-/Schreibzahlen nur in der Konsole, die Monitoring-API verlangt ein Rechnungskonto.
+// Deshalb schätzt die Zentrale den Speicher selbst: Anzahl Einträge × Durchschnittsgröße einiger Stichproben.
+const SUBS = { teilen: ['bills', 'payments', 'people'], households: ['items', 'products'] }; // bekannte Unter-Sammlungen
+const docBytes = (d) => d.name.split('/documents/')[1].length + 32 + JSON.stringify(d.fields || {}).length;
+async function countCol(id, all) {
+  const r = await gapi(FS + 'documents:runAggregationQuery', { structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: id, allDescendants: !!all }] }, aggregations: [{ alias: 'n', count: {} }] } });
+  return +r[0].result.aggregateFields.n.integerValue;
 }
-
+async function sampleCol(id, all) {
+  const r = await gapi(FS + 'documents:runQuery', { structuredQuery: { from: [{ collectionId: id, allDescendants: !!all }], limit: 10 } });
+  return r.filter((x) => x.document).map((x) => x.document);
+}
 async function loadFirebase() {
-  const out = { err: [] };
-  const start = ptMidnight();
-  // 1) Welche Firestore-Messwerte gibt es?
-  let types = [];
+  const out = { err: [], cols: [] };
   try {
-    const d = await gapi(MON + 'metricDescriptors?' + new URLSearchParams({ filter: 'metric.type = starts_with("firestore.googleapis.com/")', pageSize: '200' }));
-    types = (d.metricDescriptors || []).map((m) => m.type);
-  } catch (e) { out.err.push('Monitoring: ' + e.message); }
-  const pick = (...names) => names.map((n) => 'firestore.googleapis.com/' + n).find((n) => types.includes(n));
-  const one = async (key, type) => {
-    if (!type) return;
-    try { const r = await monSum('metric.type="' + type + '"', start); out[key] = r.reduce((a, s) => a + s.value, 0); } catch (e) { out.err.push(key + ': ' + e.message); }
-  };
-  await Promise.all([
-    one('reads', pick('document/read_ops_count', 'document/read_count')),
-    one('writes', pick('document/write_ops_count', 'document/write_count')),
-    one('deletes', pick('document/delete_ops_count', 'document/delete_count')),
-    (async () => {
-      const st = types.find((t) => /storage/.test(t) && /bytes/.test(t)) || types.find((t) => /storage|size/.test(t));
-      if (!st) return;
-      try {
-        const j = await gapi(MON + 'timeSeries?' + new URLSearchParams({ filter: 'metric.type="' + st + '"', 'interval.startTime': new Date(Date.now() - 3 * 86400000).toISOString(), 'interval.endTime': new Date().toISOString() }));
-        let latest = 0, t0 = '';
-        (j.timeSeries || []).forEach((s) => { const p = (s.points || [])[0]; if (p) { latest += pointVal(p); if (p.interval.endTime > t0) t0 = p.interval.endTime; } });
-        if (t0) { out.storage = latest; out.storageAt = t0; }
-      } catch (e) { out.err.push('Speicher: ' + e.message); }
-    })(),
-    // 2) Aufrufe je Google-Dienst heute
-    (async () => {
-      try {
-        const r = await monSum('metric.type="serviceruntime.googleapis.com/api/request_count" AND resource.type="consumed_api"', start, 'resource.label.service');
-        out.services = r.map((s) => ({ service: s.labels.service, n: s.value })).filter((s) => s.n > 0).sort((a, b) => b.n - a.n);
-      } catch (e) { out.err.push('Dienste: ' + e.message); }
-    })(),
-    (async () => {
-      try {
-        const m0 = new Date(); m0.setDate(1); m0.setHours(0, 0, 0, 0);
-        const r = await monSum('metric.type="serviceruntime.googleapis.com/api/request_count" AND resource.type="consumed_api" AND resource.label.service="firebaseappcheck.googleapis.com"', m0);
-        out.appcheck = r.reduce((a, s) => a + s.value, 0);
-      } catch (e) { /* App Check optional */ }
-    })()
-  ]);
+    const top = ((await gapi(FS + 'documents:listCollectionIds', { pageSize: 100 })).collectionIds || []);
+    const subs = new Set();
+    const rows = await Promise.all(top.map(async (c) => {
+      const [n, sample] = await Promise.all([countCol(c), sampleCol(c)]);
+      (SUBS[c] || []).forEach((x) => subs.add(x));
+      if (sample[0]) try { ((await gapi(FS + 'documents/' + sample[0].name.split('/documents/')[1] + ':listCollectionIds', { pageSize: 50 })).collectionIds || []).forEach((x) => subs.add(x)); } catch (e) {}
+      return { c, n, sub: false, avg: sample.length ? sample.reduce((a, d) => a + docBytes(d), 0) / sample.length : 0 };
+    }));
+    const subRows = await Promise.all([...subs].filter((c) => !top.includes(c)).map(async (c) => {
+      const [n, sample] = await Promise.all([countCol(c, true), sampleCol(c, true)]);
+      return { c, n, sub: true, avg: sample.length ? sample.reduce((a, d) => a + docBytes(d), 0) / sample.length : 0 };
+    }));
+    out.cols = rows.concat(subRows).map((r) => Object.assign(r, { bytes: r.n * r.avg }));
+    // + Indexeinträge (grob 30 %)
+    out.storage = Math.round(out.cols.reduce((a, r) => a + r.bytes, 0) * 1.3);
+  } catch (e) { out.err.push('Speicher: ' + e.message); }
   return out;
 }
 
@@ -173,16 +147,6 @@ async function loadDb() {
       });
     }));
   } catch (e) { out.err.push('Zähler: ' + e.message); }
-  // Sammlungen und Anzahl Einträge
-  try {
-    const j = await gapi(FS + 'documents:listCollectionIds', { pageSize: 100 });
-    out.cols = await Promise.all((j.collectionIds || []).filter((c) => c !== 'zentrale').map(async (c) => {
-      try {
-        const r = await gapi(FS + 'documents:runAggregationQuery', { structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: c }] }, aggregations: [{ alias: 'n', count: {} }] } });
-        return { c, n: +r[0].result.aggregateFields.n.integerValue };
-      } catch (e) { return { c, n: null }; }
-    }));
-  } catch (e) { out.err.push('Sammlungen: ' + e.message); }
   return out;
 }
 
@@ -250,11 +214,7 @@ function spark(a) {
   const mx = Math.max(1, ...vals);
   return '<div class="spark" title="Öffnungen der letzten 14 Tage">' + vals.map((v) => '<i class="' + (v ? '' : 'z') + '" style="height:' + Math.max(4, (v / mx) * 100) + '%"></i>').join('') + '</div><div class="sparkl"><span>vor 14 Tagen</span><span>heute</span></div>';
 }
-const SERVICE_NAMES = {
-  'firestore.googleapis.com': 'Datenbank (Firestore)', 'firebasevertexai.googleapis.com': 'KI (Firebase AI Logic)', 'generativelanguage.googleapis.com': 'KI (Gemini API)',
-  'identitytoolkit.googleapis.com': 'Anmeldung', 'securetoken.googleapis.com': 'Anmeldung (Tokens)', 'firebaseappcheck.googleapis.com': 'App Check',
-  'firebaseinstallations.googleapis.com': 'Firebase-Installationen', 'firebaselogging.googleapis.com': 'Firebase-Protokoll', 'monitoring.googleapis.com': 'Monitoring (diese Zentrale)'
-};
+const COL_NAMES = { teilen: 'Teilo: Gruppen', bills: 'Teilo: Rechnungen', payments: 'Teilo: Zahlungen', people: 'Teilo: Personen', households: 'FreshPantry: Haushalte', items: 'FreshPantry: Vorräte', products: 'FreshPantry: gemerkte Produkte', pantry: 'FreshPantry alt: Vorräte', zentrale: 'Zentrale: Zähler', tage: 'Zentrale: Tageszähler' };
 
 function render() {
   const gr = S.gh || { repos: [] }, fb = S.fb, db = S.db;
@@ -277,7 +237,7 @@ function render() {
   // Ampel
   const checks = [];
   if (fb) {
-    checks.push(['Datenbank lesen', fb.reads, L.reads], ['Datenbank schreiben', fb.writes, L.writes], ['Datenbank löschen', fb.deletes, L.deletes], ['Speicher', fb.storage, L.storage], ['App Check (Monat)', fb.appcheck, L.appcheck]);
+    checks.push(['Speicher', fb.storage, L.storage]);
   }
   if (db) checks.push(['KI-Aufrufe', aiT, cfg.aiLimit]);
   const maxRepo = gr.repos.reduce((m, r) => Math.max(m, r.pages ? r.size : 0), 0);
@@ -303,12 +263,10 @@ function render() {
     h += bar('KI-Aufrufe heute (Zähler der Apps)', db ? aiT : null, cfg.aiLimit, 'Dein Tageslimit stellst du in den Einstellungen ein.');
   } else {
     const f = fb || {};
-    h += bar('Datenbank: Lesevorgänge heute', f.reads, L.reads, 'Jede gelesene Rechnung, jeder Vorrat-Eintrag zählt einzeln.');
-    h += bar('Datenbank: Schreibvorgänge heute', f.writes, L.writes);
-    h += bar('Datenbank: Löschvorgänge heute', f.deletes, L.deletes);
-    h += bar('Datenbank: Speicher belegt', f.storage, L.storage, f.storage == null ? 'Google liefert diesen Wert nur einmal täglich, evtl. noch nicht vorhanden.' : 'Stand ' + (f.storageAt ? ago(f.storageAt) : 'letzte Messung'), bytes);
+    h += bar('Datenbank: Speicher (geschätzt)', f.storage, L.storage, 'Hochgerechnet aus Anzahl × Größe einiger Einträge, Fotos zählen mit.', bytes);
     h += bar('KI-Aufrufe heute (Zähler der Apps)', db ? aiT : null, cfg.aiLimit, 'Echtes Limit je Modell siehst du in AI Studio (Link unten). Wert in den Einstellungen anpassen.');
-    h += bar('App Check diesen Monat (ungefähr)', f.appcheck, L.appcheck, 'reCAPTCHA-Prüfungen für die KI, 10.000 pro Monat gratis.');
+    h += '<div class="bar"><div class="t"><span>Lese-, Schreib- und Löschvorgänge heute</span></div><div class="s">Gratis: 50.000 Lesen, 20.000 Schreiben, 20.000 Löschen pro Tag. Diese Zahlen gibt Google im Gratis-Tarif nur in der Firebase-Konsole heraus.</div>' +
+      '<a class="btn sec" style="margin-top:10px" href="https://console.firebase.google.com/project/' + PROJECT + '/firestore/databases/-default-/usage" target="_blank" rel="noopener">In Firebase ansehen ↗</a></div>';
     if (f.err && f.err.length) h += '<p class="err">' + esc(f.err.join(' · ')) + '</p>';
   }
   h += bar('Größte App-Seite (GitHub Pages)', gr.repos.length ? maxRepo : null, L.pagesSize, 'Pages erlaubt 1 GB je Seite und ca. 100 GB Datenverkehr im Monat.', bytes);
@@ -334,15 +292,11 @@ function render() {
   });
 
   // Datenbank
-  if (db && db.cols.length) {
-    h += '<h2>Datenbank</h2><p class="h2s">Einträge in der obersten Ebene je Sammlung (z. B. Gruppen, Haushalte).</p><div class="card">' +
-      db.cols.map((x) => '<div class="li"><span>' + esc(x.c) + '</span><b>' + fmt(x.n) + '</b></div>').join('') + '</div>';
+  if (fb && fb.cols.length) {
+    h += '<h2>Datenbank</h2><p class="h2s">Einträge je Sammlung und geschätzter Platz.</p><div class="card">' +
+      fb.cols.filter((x) => x.c !== 'zentrale' && x.c !== 'tage' && x.n > 0).sort((a, b) => b.bytes - a.bytes).map((x) => '<div class="li"><span>' + esc(COL_NAMES[x.c] || x.c) + '</span><b>' + fmt(x.n) + ' <span class="muted">· ' + bytes(x.bytes) + '</span></b></div>').join('') + '</div>';
   }
   if (db && db.err.length) h += '<p class="err">' + esc(db.err.join(' · ')) + '</p>';
-  if (fb && fb.services && fb.services.length) {
-    h += '<h2>Google-Dienste heute</h2><p class="h2s">Anfragen an Google seit Mitternacht Kalifornien.</p><div class="card">' +
-      fb.services.map((s) => '<div class="li"><span>' + esc(SERVICE_NAMES[s.service] || s.service) + '</span><b>' + fmt(s.n) + '</b></div>').join('') + '</div>';
-  }
 
   // GitHub
   const runs = gr.repos.reduce((a, r) => a + (r.runsMonth || 0), 0);
